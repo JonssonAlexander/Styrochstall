@@ -16,6 +16,7 @@ try:
     from scripts.visualization.graph_components_map import _generate_palette, _load_station_metadata
 except ImportError:
     from graph_components_map import _generate_palette, _load_station_metadata
+from styrstell.reporting import create_base_map
 from styrstell.utils import ensure_directory
 
 app = typer.Typer(add_completion=False)
@@ -114,10 +115,9 @@ def run(
     component_colors = _build_component_palette(component_ids)
     component_station_map = _components_to_stations(dependencies)
 
-    fmap = folium.Map(
+    fmap = create_base_map(
         location=[stations["lat"].mean(), stations["lon"].mean()],
         zoom_start=12,
-        tiles="OpenStreetMap",
     )
 
     stations_layer = folium.FeatureGroup(name="Stations", show=True)

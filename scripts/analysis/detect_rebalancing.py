@@ -25,6 +25,7 @@ except ImportError:
         _needs_localize,
     )
 from styrstell import config as cfg
+from styrstell.reporting import create_base_map
 from styrstell.utils import ensure_directory
 
 app = typer.Typer(add_completion=False)
@@ -144,7 +145,7 @@ def run(
         return
 
     ensure_directory(output_map.parent)
-    fmap = folium.Map(location=[station_info["lat"].mean(), station_info["lon"].mean()], zoom_start=12)
+    fmap = create_base_map(location=[station_info["lat"].mean(), station_info["lon"].mean()], zoom_start=12)
 
     # Spike markers
     for _, row in events_df.iterrows():

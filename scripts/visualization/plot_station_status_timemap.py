@@ -11,6 +11,7 @@ from folium.plugins import TimestampedGeoJson
 from branca.element import Element
 import typer
 
+from styrstell.reporting import create_base_map
 from styrstell.utils import ensure_directory
 
 app = typer.Typer(add_completion=False)
@@ -130,7 +131,7 @@ def run(
 
     center_lat = frame["lat"].mean()
     center_lon = frame["lon"].mean()
-    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="OpenStreetMap")
+    fmap = create_base_map(location=[center_lat, center_lon], zoom_start=12)
 
     features = []
     for time_bin, group in frame.groupby("time_bin"):

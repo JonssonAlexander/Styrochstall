@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import typer
 
+from styrstell.reporting import create_base_map
 from styrstell.utils import ensure_directory, read_parquet
 
 app = typer.Typer(add_completion=False)
@@ -55,7 +56,7 @@ def run(
 
     # Base map centered on station centroid
     map_center = [stations["lat"].mean(), stations["lon"].mean()]
-    fmap = folium.Map(location=map_center, zoom_start=zoom_start, tiles="OpenStreetMap")
+    fmap = create_base_map(location=map_center, zoom_start=zoom_start)
 
     if boundary_path is not None:
         _add_boundary(fmap, boundary_path)

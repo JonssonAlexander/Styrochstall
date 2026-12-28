@@ -9,6 +9,7 @@ import folium
 import pandas as pd
 import typer
 
+from styrstell.reporting import create_base_map
 from styrstell.utils import ensure_directory
 
 app = typer.Typer(add_completion=False)
@@ -40,10 +41,9 @@ def run(
     """Render absorbing stations and strongly connected components on a Folium map."""
 
     stations = _load_station_metadata(station_path)
-    fmap = folium.Map(
+    fmap = create_base_map(
         location=[stations["lat"].mean(), stations["lon"].mean()],
         zoom_start=12,
-        tiles="OpenStreetMap",
     )
 
     if absorbing_path is not None and absorbing_path.exists():
