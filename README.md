@@ -64,6 +64,7 @@ The notebooks in `notebooks/` demonstrate calibration diagnostics and policy com
 - `python scripts/analysis/analyze_data.py`: Generate a markdown/console summary of processed snapshots and calibrated models under `reports/summaries/`.
 - `python scripts/analysis/compare_gbfs_maps.py`: Compare per-station bike counts between GBFS and MAPS, producing a parquet table, Plotly animation (`reports/maps/`), and optional GIF (`reports/figures/`).
 - `python scripts/analysis/detect_rebalancing.py`: Flag potential rebalancing movements by pairing large station count drops and spikes.
+- `python scripts/analysis/find_station_candidates.py`: Score candidate locations for new stations (combining out-of-station drop-off clusters, OD corridor flow across coverage gaps, and nearby stockout pressure) plus existing overflow expansion priorities, writing `reports/maps/station_candidates_map.html` and `reports/summaries/station_siting_report.md`.
 - `python scripts/analysis/graph_diagnostics.py`: Analyse the observed OD graph for (near) absorbing stations and strongly connected components.
 - `python scripts/analysis/build_markov_chain.py` / `simulate_markov_paths.py` / `run_monte_carlo_simulation.py` / `analyze_simulation_outputs.py`: Build Markov transitions and run/summarize Monte Carlo simulations.
 - `python scripts/visualization/plot_od_graph.py`: Render estimated OD flows as a static geographic graph (`reports/figures/od_graph.png`).
