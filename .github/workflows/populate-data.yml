@@ -1,11 +1,13 @@
 name: Populate GBFS and MAPS Snapshots
 
 on:
-  schedule:
-    # GitHub only guarantees execution roughly every 5 minutes at best.
-    - cron: "*/5 * * * *"
+  # Scheduled raw JSON commits are paused to prevent repository bloat (~15 GB uncompressed).
+  # Historical snapshots (Oct 2025 – Aug 2026) have been compacted to Zstd Parquet locally via
+  # scripts/compact_git_raw_to_parquet.py. Re-enable only after migrating storage to Parquet/Releases.
+  # schedule:
+  #   - cron: "*/5 * * * *"
   workflow_dispatch:
-  
+
 
 jobs:
   populate:

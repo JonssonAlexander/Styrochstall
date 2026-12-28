@@ -1,7 +1,10 @@
 __pycache__/
 *.py[cod]
+*.egg-info/
 .DS_Store
 .venv/
+data/raw/
 data/raw/GBFS_old
 data/raw/MAPS_old
+data/parquet/
 data/cache/

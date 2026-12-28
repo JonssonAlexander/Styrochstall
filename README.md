@@ -29,17 +29,21 @@ The notebooks in `notebooks/` demonstrate calibration diagnostics and policy com
 
 ## Data management
 
-- Raw GBFS snapshots are stored under `data/raw/GBFS/<timestamp>/` with original filenames preserved.
-- Normalized parquet tables live in `data/processed/` and are versioned by snapshot batch.
+- Compacted Zstd-compressed Parquet snapshots live locally under `data/parquet/` (gitignored; generated directly from Git history via `scripts/compact_git_raw_to_parquet.py` without checking out ~15 GB of raw JSONs):
+  - `main` (`2025-10`–`2026-01`): high-frequency primary dataset (~70–112 snapshots/day).
+  - `secondary` (`2026-02`–`2026-08`): lower-frequency secondary dataset; filter transitions using `--max-snapshot-gap-seconds` (e.g., `3600`).
+  - `2026-09`–`2026-12`: dropped (too sparse for trip inference).
+  - Tables: `snapshots_index.parquet`, `station_information.parquet` (deduplicated), `gbfs_station_status/{tier}/{YYYY-MM}.parquet`, `gbfs_free_bikes/{tier}/{YYYY-MM}.parquet`, and `maps_bikes/{tier}/{YYYY-MM}.parquet`.
+- Normalized parquet tables live in `data/processed/`.
 - Model parameters (λ, travel-time distributions, OD matrices) are serialized to `data/models/`.
 - Derived dashboards and figures are written to `data/cache/` or `reports/`.
 
 ## Commands
 
-- `styrstell-calibrate`: Fetch snapshots (unless cached), build time series features, estimate λ, travel-time distributions, time-varying OD matrices, and an aggregate OD probability matrix for sampling workflows.
+- `styrstell-calibrate`: Read snapshots from `data/parquet/` with `--no-fetch --tier main|secondary` (or fetch fresh GBFS snapshots), build time series features, estimate λ, travel-time distributions, time-varying OD matrices, and an aggregate OD probability matrix for sampling workflows.
 - `styrstell-simulate`: Load calibrated artifacts, run the SimPy-based environment across policy scenarios, and emit KPI tables and comparison plots.
-- `styrstell-infer-trips`: Reconstruct observed trips from stored `free_bike_status` snapshots and store them in `data/processed/trips.parquet`.
-- `styrstell-infer-maps-trips`: Reconstruct observed trips from Nextbike maps API snapshots (bike lists per station) and save them to `data/processed/maps_trips.parquet`.
+- `styrstell-infer-trips --tier main|secondary [--max-snapshot-gap-seconds N]`: Reconstruct observed trips from GBFS `free_bike_status` data (Parquet store or raw JSON fallback) and store them in `data/processed/trips.parquet` (or `trips_secondary.parquet`).
+- `styrstell-infer-maps-trips --tier main|secondary [--max-snapshot-gap-seconds N]`: Reconstruct observed trips from Nextbike MAPS bike lists (Parquet store or raw JSON fallback) and save them to `data/processed/maps_trips.parquet` (or `maps_trips_secondary.parquet`).
 - `styrstell-observed-od`: Build observed edge lists, OD matrices (plus a row-normalised probability matrix), and travel-time distributions from the inferred trips for downstream exploration/visualisation.
 - `python3.11 scripts/populate_data.py`: Grab one or multiple GBFS snapshots (via the public Nextbike endpoints) to pre-populate `data/raw/GBFS/` and `data/raw/MAPS/` before running calibration.
 - `python3.11 scripts/analyze_data.py`: Generate a quick markdown/console summary of processed snapshots and calibrated models to validate data quality prior to simulation.

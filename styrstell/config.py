@@ -13,11 +13,12 @@ class DataPaths(BaseModel):
 
     root: Path = Field(default=Path("data"))
     raw: Path = Field(default=Path("raw"))
+    parquet: Path = Field(default=Path("parquet"))
     processed: Path = Field(default=Path("processed"))
     models: Path = Field(default=Path("models"))
     cache: Path = Field(default=Path("cache"))
 
-    @validator("raw", "processed", "models", "cache", pre=True, always=True)
+    @validator("raw", "parquet", "processed", "models", "cache", pre=True, always=True)
     def _resolve(cls, value: Path, values: Dict[str, Path]) -> Path:  # type: ignore[arg-type]
         root: Path = values.get("root", Path("data"))
         value_path = Path(value)

@@ -26,7 +26,7 @@ def _build_sample_data() -> pd.DataFrame:
 
 def test_aggregate_flows_balances_out_in():
     df = _build_sample_data()
-    outflows, inflows, stations = aggregate_flows(df, window="1H")
+    outflows, inflows, stations = aggregate_flows(df, window="1h")
     assert set(outflows.index) == {"A", "B", "C"}
     assert pytest.approx(outflows.sum(), rel=1e-6) == pytest.approx(inflows.sum(), rel=1e-6)
     assert outflows.loc["A"] == pytest.approx(3.0)
@@ -35,7 +35,7 @@ def test_aggregate_flows_balances_out_in():
 
 def test_estimate_od_matrix_returns_balanced_flows():
     df = _build_sample_data()
-    result = estimate_od_matrix(df, beta=0.1, window="1H")
+    result = estimate_od_matrix(df, beta=0.1, window="1h")
     flow_totals = result.flows.sum(axis=1)
     assert np.all(flow_totals >= 0)
     assert pytest.approx(flow_totals.sum(), rel=1e-6) == pytest.approx(result.flows.sum(axis=0).sum(), rel=1e-6)
@@ -44,7 +44,7 @@ def test_estimate_od_matrix_returns_balanced_flows():
 
 def test_sampling_matches_trip_count():
     df = _build_sample_data()
-    result = estimate_od_matrix(df, beta=0.2, window="1H")
+    result = estimate_od_matrix(df, beta=0.2, window="1h")
     trips = result.sample_trips(500, random_state=np.random.default_rng(42))
     assert len(trips) == 500
     assert set(trips.columns) == {"origin", "destination"}

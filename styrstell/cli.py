@@ -30,9 +30,13 @@ from styrstell.trips import (
     build_od_matrix,
     build_travel_time_distribution,
     export_edge_list_for_visualization,
+    has_parquet_bikes,
     infer_trips_from_timelines,
     iter_free_bike_snapshots,
     iter_maps_bike_snapshots,
+    load_free_bike_timeline,
+    load_maps_bike_timeline,
+    load_snapshot_index,
 )
 
 app = typer.Typer(add_completion=False)
@@ -42,33 +46,55 @@ app = typer.Typer(add_completion=False)
 def calibrate(
     config_path: Optional[Path] = typer.Option(None, "--config", help="Path to calibration config JSON/YAML."),
     fetch: bool = typer.Option(True, "--fetch/--no-fetch", help="Fetch a fresh GBFS snapshot before calibrating."),
+    tier: str = typer.Option("main", "--tier", help="Parquet data tier to use ('main', 'secondary', or 'all')."),
+    max_snapshot_gap_seconds: Optional[float] = typer.Option(
+        None,
+        "--max-snapshot-gap-seconds",
+        help="Optional max interval (seconds) between snapshots when reading from Parquet.",
+    ),
 ) -> None:
-    """Fetch GBFS snapshots, derive flows, and calibrate demand/OD/travel models."""
+    """Fetch GBFS snapshots or read from Parquet, derive flows, and calibrate models."""
 
     calibration_config = cfg.load_calibration_config(config_path)
     loader = GBFSLoader(calibration_config.data, calibration_config.gbfs)
-    snapshots = list(loader.list_snapshots())
-    if fetch or not snapshots:
-        typer.echo("Fetching GBFS snapshot...")
-        loader.fetch_snapshot()
+    use_parquet = (not fetch) and loader.has_parquet_store()
+
+    if use_parquet:
+        typer.echo(f"Loading GBFS station data from Parquet store (tier={tier})...")
+        station_info = loader.load_station_information()
+        ensure_directory(calibration_config.data.processed)
+        station_info_path = calibration_config.data.processed / "station_information.parquet"
+        write_parquet(station_info, station_info_path)
+
+        status_panel = loader.load_station_status_panel(
+            tier=tier,
+            max_snapshot_gap_seconds=max_snapshot_gap_seconds,
+        )
+        status_frames = [group for _, group in status_panel.groupby("snapshot_ts", sort=True)]
+        typer.echo(f"Using {len(status_frames)} Parquet snapshots for calibration.")
+    else:
         snapshots = list(loader.list_snapshots())
-    typer.echo(f"Using {len(snapshots)} snapshots for calibration.")
+        if fetch or not snapshots:
+            typer.echo("Fetching GBFS snapshot...")
+            loader.fetch_snapshot()
+            snapshots = list(loader.list_snapshots())
+        typer.echo(f"Using {len(snapshots)} snapshots for calibration.")
 
-    snapshot_with_info = next((s for s in reversed(snapshots) if "station_information" in s.files), None)
-    if snapshot_with_info is None:
-        raise FileNotFoundError("No station_information files found in available snapshots.")
-    station_info = loader.load_station_information(snapshot_with_info)
-    ensure_directory(calibration_config.data.processed)
-    station_info_path = calibration_config.data.processed / "station_information.parquet"
-    write_parquet(station_info, station_info_path)
+        snapshot_with_info = next((s for s in reversed(snapshots) if "station_information" in s.files), None)
+        if snapshot_with_info is None:
+            raise FileNotFoundError("No station_information files found in available snapshots.")
+        station_info = loader.load_station_information(snapshot_with_info)
+        ensure_directory(calibration_config.data.processed)
+        station_info_path = calibration_config.data.processed / "station_information.parquet"
+        write_parquet(station_info, station_info_path)
 
-    status_snapshots = [s for s in snapshots if "station_status" in s.files]
-    if not status_snapshots:
-        raise FileNotFoundError("No station_status files found in available snapshots.")
-    skipped = len(snapshots) - len(status_snapshots)
-    if skipped:
-        typer.echo(f"Skipping {skipped} snapshots without station_status files.")
-    status_frames = [loader.load_station_status(snapshot) for snapshot in status_snapshots]
+        status_snapshots = [s for s in snapshots if "station_status" in s.files]
+        if not status_snapshots:
+            raise FileNotFoundError("No station_status files found in available snapshots.")
+        skipped = len(snapshots) - len(status_snapshots)
+        if skipped:
+            typer.echo(f"Skipping {skipped} snapshots without station_status files.")
+        status_frames = [loader.load_station_status(snapshot) for snapshot in status_snapshots]
     panel = build_station_panel(status_frames, calibration_config.features)
     panel_path = calibration_config.data.processed / "station_panel.parquet"
     write_parquet(panel.reset_index(), panel_path)
@@ -174,6 +200,13 @@ def simulate(
 @app.command("infer-trips")
 def infer_trips(
     config_path: Optional[Path] = typer.Option(None, "--config", help="Path to calibration config JSON/YAML."),
+    tier: str = typer.Option("main", "--tier", help="Parquet data tier ('main', 'secondary', or 'all')."),
+    max_snapshot_gap_seconds: Optional[float] = typer.Option(
+        None,
+        "--max-snapshot-gap-seconds",
+        help="Optional max snapshot gap (seconds), recommended e.g. 3600 for 'secondary'.",
+    ),
+    output: Optional[Path] = typer.Option(None, "--output", help="Override output Parquet path."),
     min_duration_seconds: float = typer.Option(60.0, help="Minimum trip duration to accept."),
     max_duration_seconds: float = typer.Option(3 * 3600.0, help="Maximum trip duration to accept."),
     min_distance_km: float = typer.Option(0.05, help="Minimum travel distance to accept."),
@@ -181,7 +214,7 @@ def infer_trips(
     ignore_nighttime: bool = typer.Option(True, "--ignore-nighttime/--allow-nighttime", help="Filter out long nighttime moves."),
     lambda_interval_minutes: int = typer.Option(60, "--lambda-interval-minutes", help="Interval (minutes) used when estimating MAPS demand."),
 ) -> None:
-    """Infer observed trips from free bike status snapshots."""
+    """Infer observed trips from GBFS free bike status data (Parquet or raw JSON)."""
 
     calibration_config = cfg.load_calibration_config(config_path)
     inference_cfg = TripInferenceConfig(
@@ -190,14 +223,27 @@ def infer_trips(
         min_distance_km=min_distance_km,
         max_speed_kmph=max_speed_kmph,
         ignore_nighttime=ignore_nighttime,
+        max_snapshot_gap_seconds=max_snapshot_gap_seconds,
     )
-    typer.echo("Loading free bike status snapshots...")
-    snapshots = list(iter_free_bike_snapshots(calibration_config.data))
-    timelines = build_bike_timelines(snapshots)
+    raw_dir = Path(calibration_config.data.raw) / "GBFS"
+    snapshot_timestamps = None
+    if has_parquet_bikes(calibration_config.data, "gbfs", tier=tier):
+        typer.echo(f"Loading GBFS free bike timeline from Parquet (tier={tier})...")
+        timelines = load_free_bike_timeline(calibration_config.data, tier=tier)
+        idx_df = load_snapshot_index(calibration_config.data, source="gbfs", tier=tier)
+        snapshot_timestamps = idx_df["timestamp"]
+    elif raw_dir.exists():
+        typer.echo("Loading free bike status raw JSON snapshots...")
+        snapshots = list(iter_free_bike_snapshots(calibration_config.data, tier=tier))
+        timelines = build_bike_timelines(snapshots)
+    else:
+        raise FileNotFoundError("Neither data/parquet/gbfs_free_bikes nor data/raw/GBFS found.")
+
     typer.echo(f"Timeline observations: {len(timelines)}")
-    trips = infer_trips_from_timelines(timelines, inference_cfg)
+    trips = infer_trips_from_timelines(timelines, inference_cfg, snapshot_timestamps=snapshot_timestamps)
     typer.echo(f"Inferred trips: {len(trips)}")
-    trips_path = calibration_config.data.processed / "trips.parquet"
+    default_name = "trips.parquet" if tier == "main" else f"trips_{tier}.parquet"
+    trips_path = output or (calibration_config.data.processed / default_name)
     write_parquet(trips, trips_path)
     typer.echo(f"Trips saved to {trips_path}")
 
@@ -205,13 +251,20 @@ def infer_trips(
 @app.command("infer-maps-trips")
 def infer_maps_trips(
     config_path: Optional[Path] = typer.Option(None, "--config", help="Path to calibration config JSON/YAML."),
+    tier: str = typer.Option("main", "--tier", help="Parquet data tier ('main', 'secondary', or 'all')."),
+    max_snapshot_gap_seconds: Optional[float] = typer.Option(
+        None,
+        "--max-snapshot-gap-seconds",
+        help="Optional max snapshot gap (seconds), recommended e.g. 3600 for 'secondary'.",
+    ),
+    output: Optional[Path] = typer.Option(None, "--output", help="Override output Parquet path."),
     min_duration_seconds: float = typer.Option(60.0, help="Minimum trip duration to accept."),
     max_duration_seconds: float = typer.Option(3 * 3600.0, help="Maximum trip duration to accept."),
     min_distance_km: float = typer.Option(0.05, help="Minimum travel distance to accept."),
     max_speed_kmph: float = typer.Option(35.0, help="Maximum permissible speed (km/h)."),
     ignore_nighttime: bool = typer.Option(True, "--ignore-nighttime/--allow-nighttime", help="Filter out long nighttime moves."),
 ) -> None:
-    """Infer observed trips from Nextbike maps API snapshots."""
+    """Infer observed trips from Nextbike MAPS bike lists (Parquet or raw JSON)."""
 
     calibration_config = cfg.load_calibration_config(config_path)
     inference_cfg = TripInferenceConfig(
@@ -220,15 +273,29 @@ def infer_maps_trips(
         min_distance_km=min_distance_km,
         max_speed_kmph=max_speed_kmph,
         ignore_nighttime=ignore_nighttime,
+        max_snapshot_gap_seconds=max_snapshot_gap_seconds,
     )
-    typer.echo("Loading maps API snapshots...")
-    snapshots = list(iter_maps_bike_snapshots(calibration_config.data))
-    typer.echo(f"Snapshot count: {len(snapshots)}")
-    timelines = build_bike_timelines(snapshots)
+    raw_dir = Path(calibration_config.data.raw) / "MAPS"
+    snapshot_timestamps = None
+    if has_parquet_bikes(calibration_config.data, "maps", tier=tier):
+        typer.echo(f"Loading MAPS bike timeline from Parquet (tier={tier})...")
+        timelines = load_maps_bike_timeline(calibration_config.data, tier=tier)
+        idx_df = load_snapshot_index(calibration_config.data, source="maps", tier=tier)
+        snapshot_timestamps = idx_df["timestamp"]
+        typer.echo(f"Snapshot count: {len(idx_df)}")
+    elif raw_dir.exists():
+        typer.echo("Loading maps API raw JSON snapshots...")
+        snapshots = list(iter_maps_bike_snapshots(calibration_config.data, tier=tier))
+        typer.echo(f"Snapshot count: {len(snapshots)}")
+        timelines = build_bike_timelines(snapshots)
+    else:
+        raise FileNotFoundError("Neither data/parquet/maps_bikes nor data/raw/MAPS found.")
+
     typer.echo(f"Timeline observations: {len(timelines)}")
-    trips = infer_trips_from_timelines(timelines, inference_cfg)
+    trips = infer_trips_from_timelines(timelines, inference_cfg, snapshot_timestamps=snapshot_timestamps)
     typer.echo(f"Inferred trips: {len(trips)}")
-    trips_path = calibration_config.data.processed / "maps_trips.parquet"
+    default_name = "maps_trips.parquet" if tier == "main" else f"maps_trips_{tier}.parquet"
+    trips_path = output or (calibration_config.data.processed / default_name)
     write_parquet(trips, trips_path)
     typer.echo(f"Maps trips saved to {trips_path}")
 
@@ -313,7 +380,7 @@ def _load_trip_samples(config: cfg.CalibrationConfig) -> pd.DataFrame:
     synthetic = pd.DataFrame(
         {
             "duration_minutes": pd.Series([12, 18, 22, 28, 35, 45], dtype=float),
-            "start_timestamp": pd.date_range("2024-01-01", periods=6, freq="1H", tz="UTC"),
+            "start_timestamp": pd.date_range("2024-01-01", periods=6, freq="1h", tz="UTC"),
         }
     )
     return synthetic

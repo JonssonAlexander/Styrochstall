@@ -1,6 +1,13 @@
 """Observed trip reconstruction utilities."""
 
-from .snapshots import iter_free_bike_snapshots, iter_maps_bike_snapshots
+from .snapshots import (
+    has_parquet_bikes,
+    iter_free_bike_snapshots,
+    iter_maps_bike_snapshots,
+    load_free_bike_timeline,
+    load_maps_bike_timeline,
+    load_snapshot_index,
+)
 from .inference import (
     build_bike_timelines,
     infer_trips_from_timelines,
@@ -14,11 +21,15 @@ from .aggregates import (
 )
 
 __all__ = [
+    "has_parquet_bikes",
     "iter_free_bike_snapshots",
+    "iter_maps_bike_snapshots",
+    "load_free_bike_timeline",
+    "load_maps_bike_timeline",
+    "load_snapshot_index",
     "build_bike_timelines",
     "infer_trips_from_timelines",
     "TripInferenceConfig",
-    "iter_maps_bike_snapshots",
     "build_edge_list",
     "build_od_matrix",
     "build_travel_time_distribution",

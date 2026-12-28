@@ -60,14 +60,16 @@ def load_delta_dataframe(path: Path) -> pd.DataFrame:
 
 def aggregate_flows(
     data: pd.DataFrame,
-    window: str = "1H",
+    window: str = "1h",
 ) -> Tuple[pd.Series, pd.Series, pd.DataFrame]:
     """Aggregate outflows and inflows per station over the provided window."""
 
     if data.empty:
         raise ValueError("Input dataframe is empty.")
+    df = data.copy()
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
     windowed = (
-        data.set_index("timestamp")
+        df.set_index("timestamp")
         .groupby("station_id")["delta_bikes"]
         .resample(window)
         .sum()
@@ -84,7 +86,7 @@ def aggregate_flows(
 def estimate_od_matrix(
     data: pd.DataFrame,
     beta: float = 0.6,
-    window: str = "1H",
+    window: str = "1h",
     tol: float = 1e-6,
     max_iterations: int = 200,
 ) -> ODEstimationResult:
