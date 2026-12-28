@@ -1,17 +1,27 @@
-"""Monte Carlo simulation over Markov transitions and travel times."""
+"""Fast Monte Carlo simulation over cached Markov transitions and travel times."""
 from __future__ import annotations
 
 import heapq
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from .markov import MarkovChain
-from .travel_time import TravelTimeObservation, TravelTimeProvider, ensure_positive_duration
+from .travel_time import TravelTimeProvider, ensure_positive_duration
 
 SimulationScenario = Literal["demand_only", "demand_with_refill"]
+_EPOCH = pd.Timestamp("1970-01-01", tz="UTC")
+
+
+def _to_utc_ns(ts: pd.Timestamp) -> int:
+    t = pd.Timestamp(ts)
+    if t.tzinfo is None:
+        t = t.tz_localize("UTC")
+    else:
+        t = t.tz_convert("UTC")
+    return int((t - _EPOCH) // pd.Timedelta(nanoseconds=1))
 
 
 @dataclass
@@ -40,9 +50,13 @@ class MonteCarloSimulator:
         random_seed: Optional[int] = None,
     ) -> None:
         self.chain = chain
-        self.time_bins = sorted(pd.to_datetime(chain.time_bins))
+        self.time_bins = sorted(
+            pd.Timestamp(t).tz_localize("UTC") if pd.Timestamp(t).tzinfo is None else pd.Timestamp(t).tz_convert("UTC")
+            for t in chain.time_bins
+        )
         self.time_granularity = time_granularity.lower()
         self.bin_offset = pd.to_timedelta(self.time_granularity)
+        self.bin_ns = int(self.bin_offset // pd.Timedelta(nanoseconds=1))
         self.low_stock_threshold = low_stock_threshold
         self.travel_provider = travel_provider
         self.rng = np.random.default_rng(random_seed)
@@ -51,39 +65,72 @@ class MonteCarloSimulator:
             raise ValueError("demand_mode must be 'fixed' or 'poisson'")
         self.demand_mode = demand_mode
 
-        departures = departures.copy()
-        departures["time_bin"] = pd.to_datetime(departures["time_bin"], utc=True)
-        departures["station_id"] = departures["station_id"].astype(str)
+        # Pre-compute per-bin metadata once across all replications
+        provider_gran = getattr(travel_provider, "time_granularity", self.time_granularity)
+        self._bin_meta: List[Tuple[pd.Timestamp, pd.Timestamp, int, int, str]] = [
+            (
+                b,
+                b + self.bin_offset,
+                _to_utc_ns(b),
+                _to_utc_ns(b + self.bin_offset),
+                b.floor(provider_gran).time().isoformat(timespec="minutes"),
+            )
+            for b in self.time_bins
+        ]
+
+        # Pre-index non-zero departure rates by bin index for fast iteration
+        departures_local = departures.copy()
+        departures_local["time_bin"] = pd.to_datetime(departures_local["time_bin"], utc=True)
+        departures_local["station_id"] = departures_local["station_id"].astype(str)
         self.lambda_lookup: Dict[Tuple[pd.Timestamp, str], float] = {
-            (row.time_bin, row.station_id): float(row.departures)
-            for row in departures.itertuples()
+            (tb, sid): float(dep)
+            for tb, sid, dep in zip(
+                departures_local["time_bin"],
+                departures_local["station_id"],
+                departures_local["departures"],
+            )
         }
+        self._bin_active_rates: List[List[Tuple[str, float]]] = [
+            [
+                (sid, self.lambda_lookup[(b, sid)])
+                for sid in chain.station_ids
+                if self.lambda_lookup.get((b, sid), 0.0) > 0.0
+            ]
+            for b in self.time_bins
+        ]
 
         inventory = initial_inventory.copy()
         inventory["station_id"] = inventory["station_id"].astype(str)
         self.initial_bikes: Dict[str, int] = {
-            row.station_id: int(row.bikes) if not pd.isna(row.bikes) else 0
-            for row in inventory.itertuples()
+            sid: int(bikes) if pd.notna(bikes) else 0
+            for sid, bikes in zip(inventory["station_id"], inventory["bikes"])
         }
-        self.capacity: Dict[str, Optional[int]] = {
-            row.station_id: int(row.capacity) if hasattr(row, "capacity") and not pd.isna(row.capacity) else None
-            for row in inventory.itertuples()
-        }
-        # Ensure every chain station has an inventory entry, default 0
+        if "capacity" in inventory.columns:
+            self.capacity: Dict[str, Optional[int]] = {
+                sid: int(cap) if pd.notna(cap) else None
+                for sid, cap in zip(inventory["station_id"], inventory["capacity"])
+            }
+        else:
+            self.capacity = {}
         for station_id in chain.station_ids:
             self.initial_bikes.setdefault(station_id, 0)
             self.capacity.setdefault(station_id, None)
 
-        rebalancing_events = rebalancing_events.copy()
-        rebalancing_events["timestamp"] = pd.to_datetime(
-            rebalancing_events["timestamp"], utc=True
-        )
-        rebalancing_events["station_id"] = rebalancing_events["station_id"].astype(str)
-        rebalancing_events["delta"] = rebalancing_events["delta"].astype(float)
-        self.rebalancing_events = rebalancing_events.sort_values("timestamp").reset_index(drop=True)
+        # Pre-extract rebalancing events as plain tuples (ts_ns, station_id, int_delta, ts)
+        if rebalancing_events is not None and not rebalancing_events.empty:
+            reb = rebalancing_events.copy()
+            reb["timestamp"] = pd.to_datetime(reb["timestamp"], utc=True)
+            reb["station_id"] = reb["station_id"].astype(str)
+            reb = reb.sort_values("timestamp")
+            self._reb_tuples: List[Tuple[int, str, int, pd.Timestamp]] = [
+                (_to_utc_ns(ts), sid, int(delta), ts)
+                for ts, sid, delta in zip(reb["timestamp"], reb["station_id"], reb["delta"])
+            ]
+        else:
+            self._reb_tuples = []
 
-    def _departure_rate(self, time_bin: pd.Timestamp, station_id: str) -> float:
-        return self.lambda_lookup.get((time_bin, station_id), 0.0)
+        # Warm Markov CDF cache once before replications
+        self.chain._ensure_caches()
 
     def _sample_departure_count(self, lam: float) -> int:
         if lam <= 0:
@@ -92,42 +139,24 @@ class MonteCarloSimulator:
             return int(round(lam))
         return int(self.rng.poisson(lam))
 
-    def _draw_destination(self, station_id: str, when: pd.Timestamp) -> str:
-        probs = self.chain.transition_vector(station_id, when)
-        if probs.sum() <= 0:
-            return station_id
-        destinations = probs.index.to_numpy()
-        return str(self.rng.choice(destinations, p=probs.to_numpy()))
-
     def simulate(
         self,
         num_replications: int,
         scenario: SimulationScenario,
         log_inventory: bool = False,
     ) -> Tuple[pd.DataFrame, Optional[pd.DataFrame]]:
-        outcomes: List[SimulationOutcome] = []
-        inventory_records: List[dict] = [] if log_inventory else None
+        outcomes: List[dict] = []
+        inventory_records: Optional[List[dict]] = [] if log_inventory else None
         if not self.time_bins:
             raise ValueError("No time bins available in the Markov chain.")
 
         for rep in range(num_replications):
             rep_outcomes, rep_inventory = self._simulate_single(rep, scenario, log_inventory)
             outcomes.extend(rep_outcomes)
-            if log_inventory and rep_inventory is not None:
+            if log_inventory and inventory_records is not None and rep_inventory is not None:
                 inventory_records.extend(rep_inventory)
 
-        records = [
-            {
-                "scenario": outcome.scenario,
-                "replication": outcome.replication,
-                "station_id": outcome.station_id,
-                "stockout_time": outcome.stockout_time,
-                "stockout_occurred": outcome.stockout_occurred,
-                "truncated_departures": outcome.truncated_departures,
-            }
-            for outcome in outcomes
-        ]
-        outcome_df = pd.DataFrame(records)
+        outcome_df = pd.DataFrame(outcomes)
         inventory_df = pd.DataFrame(inventory_records) if log_inventory else None
         return outcome_df, inventory_df
 
@@ -136,181 +165,135 @@ class MonteCarloSimulator:
         replication: int,
         scenario: SimulationScenario,
         log_inventory: bool,
-    ) -> Tuple[List[SimulationOutcome], Optional[List[dict]]]:
-        state = {station: int(bikes) for station, bikes in self.initial_bikes.items()}
+    ) -> Tuple[List[dict], Optional[List[dict]]]:
+        state = dict(self.initial_bikes)
+        capacity = self.capacity
         truncated_departures = {station: 0 for station in state}
-        stockout_time: Dict[str, Optional[pd.Timestamp]] = {station: None for station in state}
+        stockout_ns: Dict[str, Optional[int]] = {station: None for station in state}
+        low_thresh = self.low_stock_threshold
 
-        inventory_records: List[dict] = [] if log_inventory else None
-
+        inventory_records: Optional[List[dict]] = [] if log_inventory else None
         arrival_heap: List[Tuple[int, int, str]] = []
         event_counter = 0
 
-        reb_events = self.rebalancing_events
+        reb_tuples = self._reb_tuples
         reb_index = 0
-        total_reb = len(reb_events)
+        total_reb = len(reb_tuples)
+        use_refill = scenario == "demand_with_refill"
 
-        def check_stockout(station: str, timestamp: pd.Timestamp) -> None:
-            if stockout_time[station] is not None:
-                return
-            if state[station] <= self.low_stock_threshold:
-                stockout_time[station] = timestamp
-
-        start_time = pd.Timestamp(self.time_bins[0])
-        if start_time.tzinfo is None:
-            start_time = start_time.tz_localize("UTC")
-        else:
-            start_time = start_time.tz_convert("UTC")
-        for station in state:
-            check_stockout(station, start_time)
-            if log_inventory:
+        start_time = self.time_bins[0]
+        start_ns = self._bin_meta[0][2]
+        for station, bikes in state.items():
+            if bikes <= low_thresh:
+                stockout_ns[station] = start_ns
+            if log_inventory and inventory_records is not None:
                 inventory_records.append(
                     {
                         "scenario": scenario,
                         "replication": replication,
                         "station_id": station,
                         "time_bin": start_time,
-                        "bikes": state[station],
+                        "bikes": bikes,
                     }
                 )
 
-        for bin_start in self.time_bins:
-            bin_start = pd.Timestamp(bin_start)
-            if bin_start.tzinfo is None:
-                bin_start = bin_start.tz_localize("UTC")
-            else:
-                bin_start = bin_start.tz_convert("UTC")
-            bin_end = bin_start + self.bin_offset
+        rng = self.rng
+        sample_dest = self.chain.sample_destination
+        get_minutes_fast = self.travel_provider.get_minutes_fast
+        bin_ns = self.bin_ns
 
-            # Process any arrivals scheduled up to the start of the bin
-            arrival_heap = self._drain_arrivals(arrival_heap, state, check_stockout, bin_start)
+        for (bin_start, bin_end, bin_start_ns, bin_end_ns, time_key), active_rates in zip(
+            self._bin_meta, self._bin_active_rates
+        ):
+            # Process arrivals up to bin start
+            while arrival_heap and arrival_heap[0][0] <= bin_start_ns:
+                _, _, dest_id = heapq.heappop(arrival_heap)
+                new_val = state.get(dest_id, 0) + 1
+                cap = capacity.get(dest_id)
+                if cap is not None and new_val > cap:
+                    new_val = cap
+                state[dest_id] = new_val
 
-            # Apply rebalancing events up to the start of the bin (only in refill scenario)
-            if scenario == "demand_with_refill":
-                reb_index = self._apply_rebalancing(
-                    reb_events,
-                    reb_index,
-                    total_reb,
-                    state,
-                    check_stockout,
-                    cutoff=bin_start,
-                )
+            if use_refill:
+                while reb_index < total_reb and reb_tuples[reb_index][0] <= bin_start_ns:
+                    r_ns, r_sid, r_delta, _ = reb_tuples[reb_index]
+                    new_val = state.get(r_sid, 0) + r_delta
+                    cap = capacity.get(r_sid)
+                    if cap is not None:
+                        new_val = min(new_val, cap)
+                    state[r_sid] = new_val
+                    if stockout_ns.get(r_sid) is None and new_val <= low_thresh:
+                        stockout_ns[r_sid] = r_ns
+                    reb_index += 1
 
-            # Generate departures for this bin
-            for station in self.chain.station_ids:
-                lam = self._departure_rate(bin_start, station)
+            # Generate departures for stations with non-zero demand
+            for station, lam in active_rates:
                 departures = self._sample_departure_count(lam)
                 if departures <= 0:
                     continue
                 for _ in range(departures):
-                    departure_time = bin_start + pd.to_timedelta(
-                        self.rng.uniform(0, self.bin_offset.total_seconds()), unit="s"
-                    )
-                    if state[station] <= 0:
+                    dep_ns = bin_start_ns + int(rng.random() * bin_ns)
+                    cur_bikes = state[station]
+                    if cur_bikes <= 0:
                         truncated_departures[station] += 1
-                        check_stockout(station, departure_time)
+                        if stockout_ns[station] is None:
+                            stockout_ns[station] = dep_ns
                         continue
-                    state[station] -= 1
-                    check_stockout(station, departure_time)
-                    destination = self._draw_destination(station, bin_start)
-                    observation: TravelTimeObservation = self.travel_provider.get_minutes(
-                        station, destination, departure_time
-                    )
-                    travel_minutes = ensure_positive_duration(observation.minutes)
-                    arrival_time = departure_time + pd.to_timedelta(travel_minutes, unit="m")
+                    cur_bikes -= 1
+                    state[station] = cur_bikes
+                    if stockout_ns[station] is None and cur_bikes <= low_thresh:
+                        stockout_ns[station] = dep_ns
+                    destination = sample_dest(station, bin_start, rng)
+                    travel_minutes = ensure_positive_duration(get_minutes_fast(station, destination, time_key))
+                    arr_ns = dep_ns + int(travel_minutes * 60_000_000_000)
                     event_counter += 1
-                    heapq.heappush(
-                        arrival_heap,
-                        (arrival_time.value, event_counter, destination),
-                    )
+                    heapq.heappush(arrival_heap, (arr_ns, event_counter, destination))
 
-            # Apply rebalancing events within the bin end
-            if scenario == "demand_with_refill":
-                reb_index = self._apply_rebalancing(
-                    reb_events,
-                    reb_index,
-                    total_reb,
-                    state,
-                    check_stockout,
-                    cutoff=bin_end,
-                )
+            if use_refill:
+                while reb_index < total_reb and reb_tuples[reb_index][0] <= bin_end_ns:
+                    r_ns, r_sid, r_delta, _ = reb_tuples[reb_index]
+                    new_val = state.get(r_sid, 0) + r_delta
+                    cap = capacity.get(r_sid)
+                    if cap is not None:
+                        new_val = min(new_val, cap)
+                    state[r_sid] = new_val
+                    if stockout_ns.get(r_sid) is None and new_val <= low_thresh:
+                        stockout_ns[r_sid] = r_ns
+                    reb_index += 1
 
-            # Process arrivals up to the end of the bin
-            arrival_heap = self._drain_arrivals(arrival_heap, state, check_stockout, bin_end)
+            # Process arrivals up to bin end
+            while arrival_heap and arrival_heap[0][0] <= bin_end_ns:
+                _, _, dest_id = heapq.heappop(arrival_heap)
+                new_val = state.get(dest_id, 0) + 1
+                cap = capacity.get(dest_id)
+                if cap is not None and new_val > cap:
+                    new_val = cap
+                state[dest_id] = new_val
 
-            if log_inventory:
-                for station in state:
+            if log_inventory and inventory_records is not None:
+                for station, bikes in state.items():
                     inventory_records.append(
                         {
                             "scenario": scenario,
                             "replication": replication,
                             "station_id": station,
                             "time_bin": bin_end,
-                            "bikes": state[station],
+                            "bikes": bikes,
                         }
                     )
 
-        # Drain any remaining arrivals after the horizon
-        arrival_heap = self._drain_arrivals(
-            arrival_heap,
-            state,
-            check_stockout,
-            pd.Timestamp.max.tz_localize("UTC"),
-        )
-
-        outcomes: List[SimulationOutcome] = []
-        for station in self.chain.station_ids:
-            outcomes.append(
-                SimulationOutcome(
-                    scenario=scenario,
-                    replication=replication,
-                    station_id=station,
-                    stockout_time=stockout_time[station],
-                    stockout_occurred=stockout_time[station] is not None,
-                    truncated_departures=truncated_departures[station],
-                )
-            )
+        outcomes = [
+            {
+                "scenario": scenario,
+                "replication": replication,
+                "station_id": station,
+                "stockout_time": pd.Timestamp(stockout_ns[station], tz="UTC") if stockout_ns[station] is not None else pd.NaT,
+                "stockout_occurred": stockout_ns[station] is not None,
+                "truncated_departures": truncated_departures[station],
+            }
+            for station in self.chain.station_ids
+        ]
         return outcomes, inventory_records
-
-    def _apply_rebalancing(
-        self,
-        reb_events: pd.DataFrame,
-        index: int,
-        total: int,
-        state: Dict[str, int],
-        check_stockout,
-        cutoff: pd.Timestamp,
-    ) -> int:
-        while index < total and reb_events.iloc[index].timestamp <= cutoff:
-            row = reb_events.iloc[index]
-            station_id = row.station_id
-            delta = float(row.delta)
-            if station_id not in state:
-                state[station_id] = 0
-            state[station_id] += int(delta)
-            capacity = self.capacity.get(station_id)
-            if capacity is not None:
-                state[station_id] = min(state[station_id], capacity)
-            check_stockout(station_id, row.timestamp)
-            index += 1
-        return index
-
-    def _drain_arrivals(
-        self,
-        arrival_heap: List[Tuple[int, int, str]],
-        state: Dict[str, int],
-        check_stockout,
-        cutoff: pd.Timestamp,
-    ) -> List[Tuple[int, int, str]]:
-        while arrival_heap and arrival_heap[0][0] <= cutoff.value:
-            _, _, station_id = heapq.heappop(arrival_heap)
-            if station_id not in state:
-                state[station_id] = 0
-            state[station_id] += 1
-            capacity = self.capacity.get(station_id)
-            if capacity is not None and state[station_id] > capacity:
-                state[station_id] = capacity
-        return arrival_heap
 
 
 def aggregate_stockout_probabilities(
@@ -321,50 +304,56 @@ def aggregate_stockout_probabilities(
     cumulative: bool = True,
     inventory_log: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
-    """Compute stockout probabilities (and optional mean bikes) per station/time bin."""
+    """Vectorized computation of stockout probabilities (and mean bikes) per station/time bin."""
 
     if outcomes.empty:
         return pd.DataFrame(columns=["scenario", "time_bin", "station_id", "stockout_probability"])
 
-    time_bins = sorted(pd.to_datetime(chain.time_bins))
+    time_bins = sorted(
+        pd.Timestamp(t).tz_localize("UTC") if pd.Timestamp(t).tzinfo is None else pd.Timestamp(t).tz_convert("UTC")
+        for t in chain.time_bins
+    )
     offset = pd.to_timedelta(time_granularity.lower())
+    bin_starts_ns = np.asarray([_to_utc_ns(b) for b in time_bins], dtype=np.int64)
+    bin_ends_ns = np.asarray([_to_utc_ns(b + offset) for b in time_bins], dtype=np.int64)
 
-    inventory_lookup: Dict[Tuple[str, str, pd.Timestamp], float] = {}
-    if inventory_log is not None and not inventory_log.empty:
-        inventory = inventory_log.copy()
-        inventory["time_bin"] = pd.to_datetime(inventory["time_bin"], utc=True)
-        inventory["station_id"] = inventory["station_id"].astype(str)
-        grouped_inventory = inventory.groupby(["scenario", "station_id", "time_bin"])  # type: ignore[arg-type]
-        inventory_lookup = {
-            (scenario, station_id, time_bin): float(group["bikes"].mean())
-            for (scenario, station_id, time_bin), group in grouped_inventory
-        }
+    out = outcomes.copy()
+    st_times = pd.to_datetime(out["stockout_time"], utc=True, errors="coerce")
+    has_st = st_times.notna().to_numpy()
+    st_ns = np.where(has_st, ((st_times - _EPOCH) // pd.Timedelta(nanoseconds=1)).fillna(0).to_numpy(dtype=np.int64), np.iinfo(np.int64).max)
+    out["_st_ns"] = st_ns
 
-    rows = []
-    grouped = outcomes.groupby(["scenario", "station_id"])
-    for (scenario, station_id), group in grouped:
-        total = len(group)
-        stock_times = group["stockout_time"].to_list()
-        for bin_start in time_bins:
-            bin_start_ts = pd.Timestamp(bin_start)
-            if bin_start_ts.tzinfo is None:
-                bin_start_ts = bin_start_ts.tz_localize("UTC")
-            else:
-                bin_start_ts = bin_start_ts.tz_convert("UTC")
-            bin_end = bin_start_ts + offset
-            if cumulative:
-                count = sum(pd.notna(st) and st <= bin_end for st in stock_times)
-            else:
-                count = sum(pd.notna(st) and bin_start_ts <= st < bin_end for st in stock_times)
-            probability = count / total if total > 0 else 0.0
-            rows.append(
+    frames: List[pd.DataFrame] = []
+    for (scenario, station_id), group in out.groupby(["scenario", "station_id"], sort=False):
+        vals = group["_st_ns"].to_numpy(dtype=np.int64)[:, None]  # (R, 1)
+        if cumulative:
+            probs = (vals <= bin_ends_ns[None, :]).mean(axis=0)
+        else:
+            probs = ((vals >= bin_starts_ns[None, :]) & (vals < bin_ends_ns[None, :])).mean(axis=0)
+        frames.append(
+            pd.DataFrame(
                 {
                     "scenario": scenario,
-                    "station_id": station_id,
-                    "time_bin": bin_start_ts,
-                    "stockout_probability": probability,
-                    "mean_bikes": inventory_lookup.get((scenario, station_id, bin_start_ts)),
+                    "station_id": str(station_id),
+                    "time_bin": time_bins,
+                    "stockout_probability": probs.astype(float),
                 }
             )
+        )
 
-    return pd.DataFrame(rows)
+    result = pd.concat(frames, ignore_index=True)
+
+    if inventory_log is not None and not inventory_log.empty:
+        inv = inventory_log.copy()
+        inv["time_bin"] = pd.to_datetime(inv["time_bin"], utc=True)
+        inv["station_id"] = inv["station_id"].astype(str)
+        inv_mean = (
+            inv.groupby(["scenario", "station_id", "time_bin"], as_index=False)["bikes"]
+            .mean()
+            .rename(columns={"bikes": "mean_bikes"})
+        )
+        result = result.merge(inv_mean, on=["scenario", "station_id", "time_bin"], how="left")
+    else:
+        result["mean_bikes"] = np.nan
+
+    return result

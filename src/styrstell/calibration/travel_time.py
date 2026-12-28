@@ -33,7 +33,7 @@ def estimate_travel_time_distribution(trips: pd.DataFrame, config: TravelTimeCal
     if "start_timestamp" in trips.columns:
         start_ts = pd.to_datetime(trips["start_timestamp"], utc=True, errors="coerce")
     else:
-        start_ts = pd.Series(pd.date_range("2000-01-01", periods=len(durations), freq="1H"), index=durations.index)
+        start_ts = pd.Series(pd.date_range("2000-01-01", periods=len(durations), freq="1h"), index=durations.index)
     time_bin = start_ts.dt.floor(f"{config.bin_minutes}min").dt.time.astype(str)
 
     edges = np.arange(0, config.max_minutes + config.bin_minutes, config.bin_minutes, dtype=float)

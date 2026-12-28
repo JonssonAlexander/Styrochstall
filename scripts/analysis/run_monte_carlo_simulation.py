@@ -152,7 +152,7 @@ def run(
         initial_inventory=inventory,
         travel_provider=provider,
         rebalancing_events=rebalancing,
-        time_granularity=chain.metadata.get("time_granularity", "1H") or "1H",
+        time_granularity=chain.metadata.get("time_granularity", "1h") or "1h",
         low_stock_threshold=low_stock_threshold,
         demand_mode=demand_mode,
     )
@@ -175,23 +175,23 @@ def run(
 
     outcomes_df = pd.concat(all_outcomes, ignore_index=True)
     ensure_directory(outcomes_output.parent)
-    outcomes_df.to_parquet(outcomes_output, index=False)
+    outcomes_df.to_parquet(outcomes_output, index=False, compression="zstd")
 
     inventory_df = pd.concat(inventory_logs, ignore_index=True) if inventory_logs else None
 
     prob_df = aggregate_stockout_probabilities(
         outcomes_df,
         chain=chain,
-        time_granularity=chain.metadata.get("time_granularity", "1H") or "1H",
+        time_granularity=chain.metadata.get("time_granularity", "1h") or "1h",
         cumulative=probability_mode.strip().lower() != "instantaneous",
         inventory_log=inventory_df,
     )
     ensure_directory(probability_output.parent)
-    prob_df.to_parquet(probability_output, index=False)
+    prob_df.to_parquet(probability_output, index=False, compression="zstd")
 
     if inventory_log_output is not None and inventory_df is not None:
         ensure_directory(inventory_log_output.parent)
-        inventory_df.to_parquet(inventory_log_output, index=False)
+        inventory_df.to_parquet(inventory_log_output, index=False, compression="zstd")
         typer.echo(
             f"Inventory log saved to {inventory_log_output} with {len(inventory_df)} rows."
         )
@@ -199,13 +199,13 @@ def run(
     if downtime_output is not None and inventory_df is not None:
         downtime_time, downtime_station = _compute_downtime_statistics(
             inventory_df,
-            chain.metadata.get("time_granularity", "1H") or "1H",
+            chain.metadata.get("time_granularity", "1h") or "1h",
         )
         ensure_directory(downtime_output.parent)
         path_time = downtime_output.with_name(downtime_output.stem + "_time.parquet")
         path_station = downtime_output
-        downtime_time.to_parquet(path_time, index=False)
-        downtime_station.to_parquet(path_station, index=False)
+        downtime_time.to_parquet(path_time, index=False, compression="zstd")
+        downtime_station.to_parquet(path_station, index=False, compression="zstd")
         typer.echo(
             f"Downtime stats saved to {path_station} (station) and {path_time} (time)."
         )
