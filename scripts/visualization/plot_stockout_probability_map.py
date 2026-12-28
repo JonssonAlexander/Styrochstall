@@ -51,7 +51,7 @@ def run(
         help="Scenario to visualise (must match aggregated data).",
     ),
     output_path: Path = typer.Option(
-        Path("reports/stockout_probability_map.html"),
+        Path("reports/maps/stockout_probability_map.html"),
         "--output",
         help="Destination HTML file for the interactive map.",
     ),

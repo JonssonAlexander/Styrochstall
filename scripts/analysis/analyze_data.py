@@ -17,7 +17,7 @@ app = typer.Typer(add_completion=False)
 def run(
     config_path: Optional[Path] = typer.Option(None, "--config", help="Calibration config to reuse paths."),
     output_path: Optional[Path] = typer.Option(
-        Path("reports/analysis_summary.md"),
+        Path("reports/summaries/analysis_summary.md"),
         "--output",
         help="Where to store the markdown summary (omit to print only).",
     ),

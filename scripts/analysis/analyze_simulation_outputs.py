@@ -56,7 +56,7 @@ def run(
         help="Optional time-level downtime parquet (output of run_monte_carlo_simulation).",
     ),
     output_path: Path = typer.Option(
-        Path("reports/monte_carlo_diagnostics.md"),
+        Path("reports/summaries/monte_carlo_diagnostics.md"),
         "--output",
         help="Markdown report summarising diagnostics.",
     ),

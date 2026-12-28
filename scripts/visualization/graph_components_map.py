@@ -32,7 +32,7 @@ def run(
         help="Parquet file containing strongly connected components (component_id, stations).",
     ),
     output_path: Path = typer.Option(
-        Path("reports/graph_components_map.html"),
+        Path("reports/maps/graph_components_map.html"),
         "--output",
         help="Output HTML file for the map.",
     ),

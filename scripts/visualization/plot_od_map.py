@@ -29,7 +29,7 @@ def run(
         "--boundary",
         help="Optional GeoJSON boundary to overlay beneath the network.",
     ),
-    output_path: Path = typer.Option(Path("reports/od_graph.html"), help="HTML file to write."),
+    output_path: Path = typer.Option(Path("reports/maps/od_graph.html"), help="HTML file to write."),
     zoom_start: int = typer.Option(12, help="Initial zoom level for the map."),
 ) -> None:
     """Build an interactive OD flow map using Folium (Leaflet)."""

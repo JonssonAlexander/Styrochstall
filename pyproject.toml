@@ -44,4 +44,8 @@ styrstell-infer-maps-trips = "styrstell.cli:run_infer_maps_trips"
 styrstell-observed-od = "styrstell.cli:run_observed_od"
 
 [tool.setuptools.packages.find]
-include = ["styrstell"]
+where = ["src"]
+include = ["styrstell*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

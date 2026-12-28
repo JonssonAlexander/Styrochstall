@@ -4,10 +4,22 @@ This repository provides an end-to-end workflow to analyze Gothenburg's bike sha
 
 ## Project structure
 
-- `data/` – raw snapshots, processed panels, cached intermediates, and calibrated models.
-- `styrstell/` – Python package with loaders, feature engineering, calibration, simulation, metrics, and reporting utilities.
-- `notebooks/` – exploratory and reporting notebooks for calibration and policy evaluation.
-- `tests/` – lightweight regression tests and examples.
+```text
+├── configs/                 # Calibration and simulation YAML configs
+├── data/                    # External boundaries, local parquet store, processed tables, models
+├── docs/                    # Project notes and lab report
+├── notebooks/               # Exploratory and policy evaluation notebooks
+├── reports/
+│   ├── figures/             # Static PNG/GIF figures
+│   ├── maps/                # Interactive HTML maps
+│   └── summaries/           # Generated markdown diagnostics
+├── scripts/
+│   ├── data/                # Snapshot ingestion, compaction, caches, sim prep
+│   ├── analysis/            # Diagnostics, rebalancing, Markov, Monte Carlo
+│   └── visualization/       # OD, activity, dependency, and stockout plots
+├── src/styrstell/           # Installable Python package and CLI entry points
+└── tests/                   # Unit and regression tests
+```
 
 ## Getting started
 
@@ -45,17 +57,24 @@ The notebooks in `notebooks/` demonstrate calibration diagnostics and policy com
 - `styrstell-infer-trips --tier main|secondary [--max-snapshot-gap-seconds N]`: Reconstruct observed trips from GBFS `free_bike_status` data (Parquet store or raw JSON fallback) and store them in `data/processed/trips.parquet` (or `trips_secondary.parquet`).
 - `styrstell-infer-maps-trips --tier main|secondary [--max-snapshot-gap-seconds N]`: Reconstruct observed trips from Nextbike MAPS bike lists (Parquet store or raw JSON fallback) and save them to `data/processed/maps_trips.parquet` (or `maps_trips_secondary.parquet`).
 - `styrstell-observed-od`: Build observed edge lists, OD matrices (plus a row-normalised probability matrix), and travel-time distributions from the inferred trips for downstream exploration/visualisation.
-- `python3.11 scripts/populate_data.py`: Grab one or multiple GBFS snapshots (via the public Nextbike endpoints) to pre-populate `data/raw/GBFS/` and `data/raw/MAPS/` before running calibration.
-- `python3.11 scripts/analyze_data.py`: Generate a quick markdown/console summary of processed snapshots and calibrated models to validate data quality prior to simulation.
-- `python3.11 scripts/plot_od_graph.py`: Render the estimated OD flows (top links) as a geographic graph with stations positioned by latitude/longitude (`--basemap` overlays OpenStreetMap tiles and needs `contextily` + `pyproj`; `--boundary path.geojson` draws a local GeoJSON outline with no extra deps).
-- `python3.11 scripts/plot_od_map.py`: Build an interactive Leaflet map (HTML) with OD flows (`--boundary path.geojson` adds a local outline, `--annotate --label-top N` labels the top N stations by capacity using their real names/numbers).
-- `python3.11 scripts/compare_gbfs_maps.py`: Compare per-station bike counts between the GBFS station status feed and MAPS bike lists, producing a tidy parquet table, an interactive Plotly animation, and (with `--output-gif`) a GIF timeline.
-- `python3.11 scripts/detect_rebalancing.py`: Flag potential rebalancing movements by pairing large station count drops and spikes (writes spike events, inferred routes with Dijkstra, optional depot fallback, and a Folium map).
-- `python3.11 scripts/plot_station_activity_map.py`: Create a Folium map showing per-station trip activity (departures, arrivals, or net flow) based on an inferred trips parquet.
-- `python3.11 scripts/graph_diagnostics.py`: Analyse the observed OD graph for (near) absorbing stations and strongly connected components.
-- `python3.11 scripts/graph_components_map.py`: Visualise absorbing stations and strongly connected components on an interactive Folium map.
+- `python scripts/data/compact_git_raw_to_parquet.py`: Stream-compact Git-tracked raw JSON snapshots into the tiered Zstd Parquet store under `data/parquet/` without checking out `data/raw/`.
+- `python scripts/data/populate_data.py`: Grab one or multiple GBFS/MAPS snapshots (via the public Nextbike endpoints).
+- `python scripts/data/build_travel_time_cache.py` / `python scripts/data/update_travel_time_cache.py`: Build or update the station-to-station travel-time cache.
+- `python scripts/data/prepare_simulation_data.py`: Prepare initial inventory, departures, and rebalancing inputs for Monte Carlo runs.
+- `python scripts/analysis/analyze_data.py`: Generate a markdown/console summary of processed snapshots and calibrated models under `reports/summaries/`.
+- `python scripts/analysis/compare_gbfs_maps.py`: Compare per-station bike counts between GBFS and MAPS, producing a parquet table, Plotly animation (`reports/maps/`), and optional GIF (`reports/figures/`).
+- `python scripts/analysis/detect_rebalancing.py`: Flag potential rebalancing movements by pairing large station count drops and spikes.
+- `python scripts/analysis/graph_diagnostics.py`: Analyse the observed OD graph for (near) absorbing stations and strongly connected components.
+- `python scripts/analysis/build_markov_chain.py` / `simulate_markov_paths.py` / `run_monte_carlo_simulation.py` / `analyze_simulation_outputs.py`: Build Markov transitions and run/summarize Monte Carlo simulations.
+- `python scripts/visualization/plot_od_graph.py`: Render estimated OD flows as a static geographic graph (`reports/figures/od_graph.png`).
+- `python scripts/visualization/plot_od_map.py`: Build an interactive Leaflet OD flow map (`reports/maps/od_graph.html`).
+- `python scripts/visualization/plot_station_activity_map.py`: Create a Folium map showing per-station trip activity.
+- `python scripts/visualization/plot_station_status_timemap.py`: Create a time-animated station status map.
+- `python scripts/visualization/plot_stockout_probability_map.py`: Visualize Monte Carlo stockout probabilities on a time-animated map.
+- `python scripts/visualization/graph_components_map.py`: Visualise absorbing stations and strongly connected components on a Folium map.
+- `python scripts/visualization/graph_dependency_map.py`: Visualise component equilibria and inflow dependencies on a Folium map.
 
-Both commands accept a `--config` flag pointing to a JSON/YAML file matching the typed configuration schema in `styrstell/config.py`.
+Both CLI commands accept a `--config` flag pointing to a JSON/YAML file matching the typed configuration schema in `src/styrstell/config.py`.
 
 ## Reproducibility & performance
 

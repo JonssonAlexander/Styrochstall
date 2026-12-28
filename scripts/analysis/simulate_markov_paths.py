@@ -27,7 +27,7 @@ def run(
         help="Parquet file produced by build_markov_chain.py",
     ),
     output_path: Path = typer.Option(
-        Path("reports/markov_simulated_trips.parquet"),
+        Path("data/processed/markov_simulated_trips.parquet"),
         "--output",
         help="Parquet file to write simulated trip records.",
     ),

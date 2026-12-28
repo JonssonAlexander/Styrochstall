@@ -32,7 +32,7 @@ def run(
         help="Which trip metric to visualise: departures, arrivals, or both (net).",
     ),
     output_path: Path = typer.Option(
-        Path("reports/station_activity_map.html"),
+        Path("reports/maps/station_activity_map.html"),
         "--output",
         help="Output HTML file for the Folium map.",
     ),

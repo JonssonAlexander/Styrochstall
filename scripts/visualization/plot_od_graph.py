@@ -26,7 +26,7 @@ def run(
     probability_path: Path = typer.Option(Path("data/models/od_probability_matrix.parquet"), help="OD probability matrix parquet."),
     top_k: int = typer.Option(50, help="Number of strongest OD links to display (0 = show all)."),
     min_flow: float = typer.Option(1.0, help="Minimum flow weight to include when plotting."),
-    output_path: Optional[Path] = typer.Option(Path("reports/od_graph.png"), help="Optional path to save the figure."),
+    output_path: Optional[Path] = typer.Option(Path("reports/figures/od_graph.png"), help="Optional path to save the figure."),
     annotate: bool = typer.Option(False, help="Whether to annotate station IDs on the plot."),
     basemap: bool = typer.Option(False, "--basemap/--no-basemap", help="Overlay an OpenStreetMap basemap (requires contextily)."),
     boundary_path: Optional[Path] = typer.Option(

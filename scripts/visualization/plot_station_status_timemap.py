@@ -61,7 +61,7 @@ def run(
         help="Parquet with station metadata providing lat/lon.",
     ),
     output_path: Path = typer.Option(
-        Path("reports/station_status_timemap.html"),
+        Path("reports/maps/station_status_timemap.html"),
         "--output",
         help="Destination HTML file for the interactive map.",
     ),

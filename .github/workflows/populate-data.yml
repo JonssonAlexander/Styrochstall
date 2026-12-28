@@ -30,7 +30,7 @@ jobs:
         env:
           PYTHONWARNINGS: ignore
         run: |
-          python populate_data.py --iterations 1
+          python scripts/data/populate_data.py --iterations 1
 
       - name: Commit GBFS
         uses: stefanzweifel/git-auto-commit-action@v5

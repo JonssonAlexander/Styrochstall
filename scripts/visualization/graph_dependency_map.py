@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -11,7 +12,10 @@ import typer
 from branca.element import Element
 from folium.features import RegularPolygonMarker
 
-from graph_components_map import _generate_palette, _load_station_metadata
+try:
+    from scripts.visualization.graph_components_map import _generate_palette, _load_station_metadata
+except ImportError:
+    from graph_components_map import _generate_palette, _load_station_metadata
 from styrstell.utils import ensure_directory
 
 app = typer.Typer(add_completion=False)
@@ -55,7 +59,7 @@ def run(
         help="Minimum inflow share to show in the focus-origin layer.",
     ),
     output_path: Path = typer.Option(
-        Path("reports/station_dependency_map.html"),
+        Path("reports/maps/station_dependency_map.html"),
         "--output",
         help="Output HTML file for the dependency map.",
     ),
@@ -89,7 +93,13 @@ def run(
     if flow_summary_path is not None and flow_summary_path.exists():
         flow_summary = pd.read_parquet(flow_summary_path)
     else:
-        from graph_diagnostics import _summarize_station_flows  # lazy import to avoid circular CLI
+        try:
+            from scripts.analysis.graph_diagnostics import _summarize_station_flows  # lazy import to avoid circular CLI
+        except ImportError:
+            repo_root = str(Path(__file__).resolve().parents[2])
+            if repo_root not in sys.path:
+                sys.path.insert(0, repo_root)
+            from scripts.analysis.graph_diagnostics import _summarize_station_flows
 
         flow_summary = _summarize_station_flows(dependencies)
 

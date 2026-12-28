@@ -10,12 +10,20 @@ import folium
 import pandas as pd
 import typer
 
-from compare_gbfs_maps import (
-    _aligned_timestamps,
-    _load_gbfs_counts,
-    _load_maps_counts,
-    _needs_localize,
-)
+try:
+    from scripts.analysis.compare_gbfs_maps import (
+        _aligned_timestamps,
+        _load_gbfs_counts,
+        _load_maps_counts,
+        _needs_localize,
+    )
+except ImportError:
+    from compare_gbfs_maps import (
+        _aligned_timestamps,
+        _load_gbfs_counts,
+        _load_maps_counts,
+        _needs_localize,
+    )
 from styrstell import config as cfg
 from styrstell.utils import ensure_directory
 
@@ -49,7 +57,7 @@ def run(
         help="Output path for inferred vehicle routes between spikes.",
     ),
     output_map: Optional[Path] = typer.Option(
-        Path("reports/rebalancing_routes.html"),
+        Path("reports/maps/rebalancing_routes.html"),
         "--output-map",
         help="Optional Folium map visualising spikes and inferred routes.",
     ),

@@ -27,7 +27,7 @@ def run(
         help="Calibration config to reuse data paths.",
     ),
     output_html: Path = typer.Option(
-        Path("reports/gbfs_vs_maps.html"),
+        Path("reports/maps/gbfs_vs_maps.html"),
         "--output-html",
         help="Output HTML path for the interactive comparison.",
     ),
