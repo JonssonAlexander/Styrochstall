@@ -55,7 +55,7 @@ def run(
 
     # Base map centered on station centroid
     map_center = [stations["lat"].mean(), stations["lon"].mean()]
-    fmap = folium.Map(location=map_center, zoom_start=zoom_start, tiles="cartodbpositron")
+    fmap = folium.Map(location=map_center, zoom_start=zoom_start, tiles="OpenStreetMap")
 
     if boundary_path is not None:
         _add_boundary(fmap, boundary_path)

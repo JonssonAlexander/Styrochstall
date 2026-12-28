@@ -130,7 +130,7 @@ def run(
 
     center_lat = frame["lat"].mean()
     center_lon = frame["lon"].mean()
-    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="cartodbpositron")
+    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="OpenStreetMap")
 
     features = []
     for time_bin, group in frame.groupby("time_bin"):

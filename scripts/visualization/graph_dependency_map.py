@@ -117,7 +117,7 @@ def run(
     fmap = folium.Map(
         location=[stations["lat"].mean(), stations["lon"].mean()],
         zoom_start=12,
-        tiles="cartodbpositron",
+        tiles="OpenStreetMap",
     )
 
     stations_layer = folium.FeatureGroup(name="Stations", show=True)

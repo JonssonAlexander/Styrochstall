@@ -43,7 +43,7 @@ def run(
     fmap = folium.Map(
         location=[stations["lat"].mean(), stations["lon"].mean()],
         zoom_start=12,
-        tiles="cartodbpositron",
+        tiles="OpenStreetMap",
     )
 
     if absorbing_path is not None and absorbing_path.exists():

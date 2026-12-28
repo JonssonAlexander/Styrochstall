@@ -114,7 +114,7 @@ def run(
 
     center_lat = prob_df["lat"].mean()
     center_lon = prob_df["lon"].mean()
-    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="cartodbpositron")
+    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="OpenStreetMap")
 
     # Build features with metrics (probability and bikes if available)
     features = []

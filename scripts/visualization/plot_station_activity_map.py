@@ -86,7 +86,7 @@ def run(
 
     center_lat = activity["lat"].mean()
     center_lon = activity["lon"].mean()
-    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="cartodbpositron")
+    fmap = folium.Map(location=[center_lat, center_lon], zoom_start=12, tiles="OpenStreetMap")
 
     values = activity["value"].to_numpy()
     max_value = np.abs(values).max()
