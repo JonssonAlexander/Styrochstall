@@ -56,9 +56,9 @@ def run(
         help="Destination HTML file for the interactive map.",
     ),
     time_granularity: str = typer.Option(
-        "1H",
+        "1h",
         "--time-granularity",
-        help="Time granularity used in probabilities (e.g. 15min, 1H).",
+        help="Time granularity used in probabilities (e.g. 15min, 1h).",
     ),
 ) -> None:
     if not probability_path.exists():

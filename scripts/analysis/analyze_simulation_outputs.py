@@ -64,7 +64,7 @@ def run(
     trips = _read_parquet(trips_path)
     trips = trips.copy()
     trips["estimated_departure_time"] = pd.to_datetime(trips["estimated_departure_time"], utc=True)
-    trips["hour"] = trips["estimated_departure_time"].dt.floor("1H")
+    trips["hour"] = trips["estimated_departure_time"].dt.floor("1h")
     trips["station_id"] = trips["origin_station_id"].astype(str)
 
     trips_per_hour = trips.groupby("hour").size().rename("observed_departures")

@@ -147,8 +147,8 @@ def _find_strong_components(od: pd.DataFrame, fraction: float) -> pd.DataFrame:
     destination_nodes = {str(val) for val in filtered["destination"]}
     nodes = sorted(origin_nodes.union(destination_nodes))
     adjacency: Dict[str, List[str]] = defaultdict(list)
-    for _, row in filtered.iterrows():
-        adjacency[str(row["origin"])].append(str(row["destination"]))
+    for orig, dest in zip(filtered["origin"].astype(str), filtered["destination"].astype(str)):
+        adjacency[orig].append(dest)
 
     components = _tarjan_scc(nodes, adjacency)
     data = [
@@ -205,9 +205,9 @@ def _compute_station_dependencies(od: pd.DataFrame, components_df: pd.DataFrame)
 
     component_map: Dict[str, int] = {}
     if components_df is not None and not components_df.empty:
-        for _, row in components_df.iterrows():
-            component_id = int(row["component_id"])
-            for station in row["stations"]:
+        for comp_id, st_list in zip(components_df["component_id"], components_df["stations"]):
+            component_id = int(comp_id)
+            for station in st_list:
                 component_map[str(station)] = component_id
 
     dependencies["origin"] = dependencies["origin"].astype(str)
